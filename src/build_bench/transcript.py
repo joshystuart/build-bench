@@ -13,6 +13,7 @@ call is one ``session.usage_record`` with its tokens and what Copilot charged.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 from datetime import datetime
@@ -39,6 +40,13 @@ VERSION = 2
 def default_prices() -> dict[str, Price]:
     text = (resources.files("build_bench") / "prices.yaml").read_text()
     return {model: Price(**row) for model, row in yaml.safe_load(text).items()}
+
+
+def prices_key(prices: dict[str, Price]) -> str:
+    """A short hash of a price table, saved with a measurement so it is priced
+    again when the table changes."""
+    table = {model: prices[model].model_dump() for model in sorted(prices)}
+    return hashlib.sha256(json.dumps(table).encode()).hexdigest()[:12]
 
 
 def price_for(model: str, prices: dict[str, Price]) -> Price | None:

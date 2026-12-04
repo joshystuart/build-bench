@@ -7,7 +7,7 @@ import pytest
 from conftest import results_folder
 
 from build_bench.settings import Price
-from build_bench.transcript import command_kind, default_prices, measure
+from build_bench.transcript import command_kind, default_prices, measure, tokens_and_cost
 
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
 
@@ -171,3 +171,52 @@ def test_a_measurement_from_before_active_time_is_read_again(experiment, fake, c
     assert again["active_seconds"] == pytest.approx(14.182)
     assert again["checks"] == old["checks"]  # nothing else is redone
     assert "[measured again]" not in cli("judge", settings)[1]
+
+
+def test_list_prices_match_anthropics_for_each_model():
+    def cost(model: str, **usage: int) -> float:
+        return tokens_and_cost({"m": (model, usage)}, default_prices())[1]
+
+    # Claude Sonnet 5.5 cache reads are $0.10 per million, not 0.1x input ($0.20).
+    assert cost("claude-sonnet-5-5", cache_read_input_tokens=1_000_000) == pytest.approx(0.10)
+    # Claude Fable 5.2 is not priced as Claude Fable 5, whose id it starts with.
+    assert cost("claude-fable-5-2", input_tokens=1_000_000) == pytest.approx(8.0)
+    assert cost("claude-fable-5-2", output_tokens=1_000_000) == pytest.approx(40.0)
+    assert cost("claude-fable-5-2", cache_read_input_tokens=1_000_000) == pytest.approx(0.20)
+    assert cost("claude-mythos-5-2", cache_read_input_tokens=1_000_000) == pytest.approx(0.20)
+    assert cost("claude-mythos-5", input_tokens=1_000_000) == pytest.approx(10.0)
+    assert cost("claude-fable-5", cache_read_input_tokens=1_000_000) == pytest.approx(1.0)
+
+
+def test_a_measurement_is_priced_again_when_the_prices_change(experiment, fake, cli):
+    settings = experiment()
+    assert cli("run", settings)[0] == 0
+    assert cli("judge", settings)[0] == 0
+    target = results_folder(settings) / "trials/alpha-1/measurements.json"
+    before = json.loads(target.read_text())
+    assert before["cost_usd"] == pytest.approx(0.00673388, abs=1e-10)
+
+    settings = experiment(prices={"claude-haiku-5-5": {"input": 1.0, "output": 5.0}})
+    code, out, _ = cli("judge", settings)
+    assert code == 0
+    assert "[measured again] alpha-1: its transcript, as the prices changed" in out
+    again = json.loads(target.read_text())
+    assert again["cost_usd"] == pytest.approx(0.0673388, abs=1e-9)
+    assert again["checks"] == before["checks"]  # nothing else is redone
+    assert "[measured again]" not in cli("judge", settings)[1]
+
+
+def test_a_measurement_saved_without_its_prices_is_priced_again(experiment, fake, cli):
+    settings = experiment()
+    assert cli("run", settings)[0] == 0
+    assert cli("judge", settings)[0] == 0
+    target = results_folder(settings) / "trials/alpha-1/measurements.json"
+    old = json.loads(target.read_text())
+    del old["prices_key"]
+    old["cost_usd"] = 99.0
+    target.write_text(json.dumps(old))
+
+    code, out, _ = cli("judge", settings)
+    assert code == 0
+    assert "[measured again] alpha-1: its transcript, as the prices changed" in out
+    assert json.loads(target.read_text())["cost_usd"] == pytest.approx(0.00673388, abs=1e-10)
