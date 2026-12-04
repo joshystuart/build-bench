@@ -99,7 +99,8 @@ Three things differ from Claude Code, and
 - **Cost and tokens**, including subagents, counting each model message once
   even though the transcript repeats its usage. Costs use the price table in
   [src/build_bench/prices.yaml](../src/build_bench/prices.yaml); `prices` in the
-  settings file overrides or adds models.
+  settings file overrides or adds models. When the prices change, the next `judge`
+  prices each saved measurement again from its transcript.
 - **Time:** wall time, per subagent, and the time the main agent spent waiting
   on subagents (overlapping waits count once). **Active time** is wall time
   less every idle wait of 5 minutes or more: the main agent had ended its turn

@@ -193,12 +193,16 @@ def measure_trial(settings: Settings, folder: Path, trial: Trial, say=print) -> 
     if target.exists():
         saved = read_json(target)
         prices = {**transcript.default_prices(), **settings.prices}
-        if saved.get("transcript_version") != transcript.VERSION and "total_seconds" in saved:
-            # Measured before the transcript gave all it gives now: reading it
-            # again is quick and asks no one.
+        older = saved.get("transcript_version") != transcript.VERSION
+        repriced = saved.get("prices_key") != transcript.prices_key(prices)
+        if (older or repriced) and "total_seconds" in saved:
+            # Measured before the transcript gave all it gives now, or priced
+            # with other prices: reading it again is quick and asks no one.
             saved.update(transcript.measure(trial.folder / "transcript", prices))
+            saved["prices_key"] = transcript.prices_key(prices)
             write_json(target, saved)
-            say(f"[measured again] {trial.id}: its transcript, for measurements added since")
+            why = "for measurements added since" if older else "as the prices changed"
+            say(f"[measured again] {trial.id}: its transcript, {why}")
         if saved.get("error"):
             say(f"[measure failed] {trial.id}: {saved['error']}")
         elif trial.workspace.is_dir() and (
@@ -219,6 +223,7 @@ def measure_trial(settings: Settings, folder: Path, trial: Trial, say=print) -> 
     measured: dict[str, Any] = {}
     try:
         measured.update(transcript.measure(trial.folder / "transcript", prices))
+        measured["prices_key"] = transcript.prices_key(prices)
     except (FileNotFoundError, ValueError) as error:
         measured["transcript_error"] = str(error)
 
