@@ -231,3 +231,17 @@ def test_the_live_display_reads_a_copilot_stream():
     assert found.last == "subagent: bash Run tests manually"
     assert found.subagents == {} and found.ended
     assert found.cost == pytest.approx(0.1300258)
+
+
+def test_the_live_display_reads_a_patch_given_as_one_string(tmp_path):
+    # GPT models' apply_patch sends its arguments as the patch text, not an object.
+    patch = "*** Begin Patch\n*** Update File: src/calc.py\n@@\n-    pass\n+    return a * b\n"
+    events = [
+        {"type": "session.start", "data": {}},
+        {"type": "tool.execution_start", "data": {"toolName": "apply_patch", "arguments": patch}},
+    ]
+    stream = tmp_path / "stream.jsonl"
+    stream.write_text("".join(json.dumps(event) + "\n" for event in events))
+    found = progress.read_stream(stream, default_prices())
+    assert found.tools == 1
+    assert found.last == "apply_patch calc.py"

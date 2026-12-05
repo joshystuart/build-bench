@@ -69,7 +69,9 @@ workspace, else its tool calls against those of finished Trials. Time left
 comes from how long finished Trials took; until one finishes, only the most
 the timeout allows is shown. A Trial with no news for three minutes is shown
 as quiet. When the output is not a terminal (a pipe, CI) only the lines are
-printed; `NO_COLOR` turns colour off.
+printed; `NO_COLOR` turns colour off. The display never stops a run: if it
+cannot be drawn for a few seconds in a row, it shows the error in its place
+and the Trials carry on.
 
 A failed Trial is recorded with its reason and never retried on its own.
 Running `run --resume` runs it again from nothing. It stops before building

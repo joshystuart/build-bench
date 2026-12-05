@@ -186,3 +186,16 @@ def test_the_agents_time_limit_counts_from_when_the_agent_starts(experiment, fak
     # During pre_build, only how long the Trial has taken; no limit applies yet.
     assert " ?  pre_build: sleep 1.2" in out and "   time 1s" in out
     assert "agent time [░░░░░░░░░░] 0s/5m00s" in out
+
+
+def test_a_display_that_keeps_failing_says_why(experiment, fake, cli, terminal, monkeypatch):
+    terminal()
+
+    def broken(path, prices):
+        raise ValueError("an event of a new shape")
+
+    monkeypatch.setattr(progress, "read_stream", broken)
+    fake.set(sleep=0.5, events=[TESTS])
+    code, out, _ = cli("run", experiment())
+    assert code == 0, out
+    assert "display failed (the run goes on): ValueError: an event of a new shape" in out
