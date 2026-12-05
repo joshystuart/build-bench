@@ -176,6 +176,22 @@ The `.meta.json` names the subagent and the Agent tool call that started it:
  "toolUseId":"toolu_01WuYAMqMWSUkBhNpt7hddnE","spawnDepth":1, ...}
 ```
 
+The agents a Workflow starts are saved a level deeper, beside a
+`journal.jsonl` of the Workflow's events (it holds no usage and isn't read):
+
+```
+$CLAUDE_CONFIG_DIR/projects/<same>/<session id>/subagents/workflows/wf_<run>/agent-<id>.jsonl
+$CLAUDE_CONFIG_DIR/projects/<same>/<session id>/subagents/workflows/wf_<run>/agent-<id>.meta.json
+```
+
+Their `.meta.json` has no `toolUseId`; `description` is the label the
+Workflow gave the agent:
+
+```json
+{"agentType":"workflow-subagent","description":"skeptic-A",
+ "workflowPhase":"Skeptics","inWorkflowRun":true,"spawnDepth":1, ...}
+```
+
 build-bench copies these to `transcript/main.jsonl` and
 `transcript/subagents/` in the Trial's results.
 

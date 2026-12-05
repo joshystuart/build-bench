@@ -7,7 +7,13 @@ import pytest
 from conftest import results_folder
 
 from build_bench.settings import Price
-from build_bench.transcript import command_kind, default_prices, measure, tokens_and_cost
+from build_bench.transcript import (
+    VERSION,
+    command_kind,
+    default_prices,
+    measure,
+    tokens_and_cost,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
 
@@ -67,6 +73,34 @@ def test_waiting_on_a_background_subagent():
     assert m["subagents"][0]["background"] is True
     assert m["wait_intervals"] == [[1.0, 1.01], [3.0, 5.5]]
     assert m["wait_seconds"] == pytest.approx(2.51)
+
+
+def test_agents_a_workflow_started_are_counted():
+    # Claude Code saves a Workflow's agents a level deeper, under
+    # subagents/workflows/wf_<run>/, beside a journal.jsonl with no usage.
+    m = measure(FIXTURES / "workflow", default_prices())
+    assert m["tokens"] == {
+        "input": 203,
+        "output": 530,
+        "cache_read": 1000,
+        "cache_write": 500,
+        "total": 2233,
+    }
+    # Main: 3*0.10 + 30*0.50. skeptic-A: 100*2 + 200*10 + 1000*0.10.
+    # skeptic-B: 100*2 + 300*10 + 500*2.50. Per million.
+    assert m["cost_usd"] == pytest.approx(0.0067653, abs=1e-10)
+    assert [(s["name"], s["type"]) for s in m["subagents"]] == [
+        ("skeptic-A", "workflow-subagent"),
+        ("skeptic-B", "workflow-subagent"),
+    ]
+    assert [a["agent"] for a in m["by_agent"]] == ["main", "skeptic-A", "skeptic-B"]
+    # The skeptics ran 1.5-4.0 s and 2.0-5.5 s; the main agent ended its turn
+    # at 3.0 s and was woken at 6.0 s.
+    assert [(s["start"], s["end"]) for s in m["subagents"]] == [(1.5, 4.0), (2.0, 5.5)]
+    assert m["most_subagents_at_once"] == 2
+    assert m["wait_intervals"] == [[3.0, 5.5]]
+    # skeptic-A's Read took 1 s; starting the Workflow took the main agent 0.01 s.
+    assert m["tool_seconds"] == {"Read": pytest.approx(1.0), "Workflow": pytest.approx(0.01)}
 
 
 def test_a_long_idle_wait_is_left_out_of_active_time():
@@ -154,7 +188,10 @@ def test_a_failed_trial_is_skipped_and_a_measured_one_is_not_measured_again(expe
     assert not (folder / "trials/v-2/measurements.json").exists()
 
 
-def test_a_measurement_from_before_active_time_is_read_again(experiment, fake, cli):
+@pytest.mark.parametrize("saved_version", [None, 2])
+def test_a_measurement_of_an_older_version_is_read_again(saved_version, experiment, fake, cli):
+    # No version: from before active time. Version 2: from before the agents
+    # a Workflow starts were counted.
     settings = experiment()
     assert cli("run", settings)[0] == 0
     assert cli("judge", settings)[0] == 0
@@ -162,6 +199,8 @@ def test_a_measurement_from_before_active_time_is_read_again(experiment, fake, c
     old = json.loads(target.read_text())
     for key in ("active_seconds", "idle_seconds", "transcript_version"):
         del old[key]
+    if saved_version is not None:
+        old["transcript_version"] = saved_version
     target.write_text(json.dumps(old))
 
     code, out, _ = cli("judge", settings)
@@ -169,6 +208,7 @@ def test_a_measurement_from_before_active_time_is_read_again(experiment, fake, c
     assert "[measured again] alpha-1: its transcript, for measurements added since" in out
     again = json.loads(target.read_text())
     assert again["active_seconds"] == pytest.approx(14.182)
+    assert again["transcript_version"] == VERSION
     assert again["checks"] == old["checks"]  # nothing else is redone
     assert "[measured again]" not in cli("judge", settings)[1]
 
