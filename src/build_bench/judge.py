@@ -29,6 +29,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import base as base_module
 from . import lines, transcript
 from .agent import STOPPED, AgentRequest, Agents
 from .judge_progress import Ask, Board, ask_of
@@ -45,7 +46,7 @@ from .run import (
     settings_key,
     tear_down,
 )
-from .settings import Judge, Settings, path_rules
+from .settings import BaseChanges, Judge, Settings, path_rules
 
 #: A Finding's severity, worst first.
 SEVERITIES = ("critical", "major", "minor", "nit")
@@ -757,6 +758,7 @@ def _rebuild(settings: Settings, folder: Path, trial: Trial, work: Path, base: s
     machine. Files git ignores are not in the diff, so they are not in the copy."""
     patch = trial.folder / "diff.patch"
     try:
+        _remake_base(settings, folder, base)
         make_workspace(settings, folder, work, base)
         if _text(patch).strip():
             git(work, "apply", "--index", "--whitespace=nowarn", str(patch))
@@ -765,6 +767,32 @@ def _rebuild(settings: Settings, folder: Path, trial: Trial, work: Path, base: s
             f"the Trial's workspace is not here ({trial.workspace}) and could not be "
             f"rebuilt from its saved diff: {error}"
         ) from error
+
+
+_REMAKING = threading.Lock()
+
+
+def _remake_base(settings: Settings, folder: Path, base: str) -> None:
+    """Make the base commit again from what experiment.json saved, when it was made
+    with `base_changes` and the repository no longer has the commit (the results came
+    from another machine, or its ref was deleted and git pruned it). The same changes
+    make the same sha."""
+    saved = (read_json(folder / "experiment.json") or {}).get("base_changes")
+    if not saved:
+        return
+    # Trials are rebuilt in parallel, and all share the base: make it once.
+    with _REMAKING:
+        if base_module.commit(settings.repo, base):
+            return
+        changes = BaseChanges.model_validate(
+            {
+                "remove": saved["remove"],
+                "overlay": [{"from": o["commit"], "path": o["path"]} for o in saved["overlay"]],
+            }
+        )
+        made = base_module.make(settings.repo, saved["commit"], changes)
+    if made is None or made.sha != base:
+        raise RuntimeError(f"its base commit {base[:12]} could not be made again")
 
 
 def _blind_history(repo: Path, base: str) -> None:

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import tempfile
 from importlib import resources
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from .base import MadeBase, commit
+from .base import problems as base_problems
 
 NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 
@@ -139,7 +140,7 @@ class Settings(_Strict):
     name: str = Field(pattern=NAME_PATTERN)
     repo: Path
     base: str
-    #: Makes the base commit from the one `base` names: see `make_base`.
+    #: Makes the base commit from the one `base` names: see `base.make`.
     base_changes: BaseChanges | None = None
     plan: Path | None = None
     results: Path = Path(".bench/results")
@@ -193,9 +194,8 @@ class Settings(_Strict):
     # Filled in by load(), never read from the file.
     path: Path | None = Field(default=None, exclude=True)
     base_sha: str | None = Field(default=None, exclude=True)
-    #: With `base_changes`: the commit `base` names and each change, with the commit
-    #: each overlay came from, as saved in experiment.json.
-    changed_base: dict | None = Field(default=None, exclude=True)
+    #: The base commit `run` made with `base_changes`; `base_sha` is then its sha.
+    made_base: MadeBase | None = Field(default=None, exclude=True)
     plan_rel: str | None = Field(default=None, exclude=True)
 
     @field_validator("claude_version", "copilot_version", "base", mode="before")
@@ -358,12 +358,13 @@ def _check(s: Settings) -> list[str]:
     if not (s.repo / ".git").exists():
         problems.append(f"repo: not a git repository: {s.repo}")
     else:
-        s.base_sha = _commit(s.repo, s.base)
+        s.base_sha = commit(s.repo, s.base)
         if s.base_sha is None:
             problems.append(f"base: commit {s.base!r} not found in {s.repo}")
         elif s.base_changes is not None:
+            # Checked here, writing nothing; only `run` makes the commit.
             try:
-                problems += make_base(s, s.base_changes)
+                problems += base_problems(s.repo, s.base_sha, s.base_changes)
             except RuntimeError as error:
                 problems.append(f"base_changes: {error}")
 
@@ -434,132 +435,6 @@ def _check(s: Settings) -> list[str]:
         if find_preset(s, language) is None:
             problems.append(f"languages.{i}: no preset named {language!r}")
     return problems
-
-
-def _git(repo: Path, *args: str, env: dict[str, str] | None = None, stdin: str = "") -> str:
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        input=stdin,
-        capture_output=True,
-        # Paths pass through as git wrote them, whatever their bytes.
-        encoding="utf-8",
-        errors="surrogateescape",
-        env={**os.environ, **(env or {})},
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"git {args[0]}: {done.stderr.strip()}")
-    return done.stdout
-
-
-def _commit(repo: Path, name: str) -> str | None:
-    """The sha of the commit `name` names in `repo`, if there is one."""
-    try:
-        return _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").strip()
-    except RuntimeError:
-        return None
-
-
-#: Where each base commit build-bench makes is kept, so git never prunes one a
-#: results folder still names. A Trial fetches its base by sha, never these refs.
-BASE_REFS = "refs/build-bench/bases/"
-
-
-def make_base(s: Settings, changes: BaseChanges) -> list[str]:
-    """Make the base commit: the one `base` names with `changes` made, as one commit
-    whose only parent is that one, so a Trial that fetches it gets no commit past
-    the base, whatever an overlay came from. Its author, committer and dates are
-    the named commit's, so the same settings make the same sha every time. The
-    tree is built in a private index; the checkout and its own index are never
-    touched. Sets `base_sha` and `changed_base`, or returns the problems found."""
-    named = s.base_sha
-    assert named is not None
-    if not changes.remove and not changes.overlay:
-        return []
-    problems: list[str] = []
-    overlays: list[dict[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="build-bench-base-") as tmp:
-        index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
-
-        def git(*args: str, stdin: str = "") -> str:
-            return _git(s.repo, *args, env=index, stdin=stdin)
-
-        git("read-tree", named)
-        for i, spec in enumerate(changes.remove):
-            try:
-                files = git("ls-files", "-z", "--", spec)
-            except RuntimeError as error:
-                problems.append(f"base_changes.remove.{i}: {error}")
-                continue
-            if not files:
-                problems.append(
-                    f"base_changes.remove.{i}: {spec!r} matches no file in the base commit"
-                )
-            git("update-index", "-z", "--force-remove", "--stdin", stdin=files)
-        for i, overlay in enumerate(changes.overlay):
-            where = f"base_changes.overlay.{i}"
-            path = PurePosixPath(overlay.path)
-            source = _commit(s.repo, overlay.source)
-            # Not the whole tree: that would make the base the commit `from` names.
-            if path.is_absolute() or ".." in path.parts or not path.parts:
-                problems.append(f"{where}.path: must be a file or folder inside the repository")
-            elif source is None:
-                problems.append(f"{where}.from: commit {overlay.source!r} not found in {s.repo}")
-            elif not (files := git("ls-tree", "-r", "-z", "--full-tree", source, "--", str(path))):
-                problems.append(f"{where}.path: {overlay.path!r} not found in {overlay.source!r}")
-            else:
-                # The path becomes exactly what it is there: files only the base has go.
-                old = git("ls-files", "-z", "--", f":(literal){path}")
-                git("update-index", "-z", "--force-remove", "--stdin", stdin=old)
-                git("update-index", "-z", "--index-info", stdin=files)
-                overlays.append({"from": overlay.source, "commit": source, "path": str(path)})
-        if problems:
-            return problems
-        tree = git("write-tree").strip()
-
-    message = "\n".join(
-        [f"build-bench: the base commit, made from {named}", ""]
-        + [f"remove {spec}" for spec in changes.remove]
-        # Not where each came from: a branch's name can tell the agent about the work.
-        + [f"overlay {o.path}" for o in changes.overlay]
-    )
-    made = _git(
-        s.repo,
-        "commit-tree",
-        "--no-gpg-sign",
-        tree,
-        "-p",
-        named,
-        "-m",
-        message,
-        env=_people(s.repo, named),
-    ).strip()
-    _git(s.repo, "update-ref", BASE_REFS + made, made)
-    s.base_sha = made
-    s.changed_base = {"commit": named, "remove": list(changes.remove), "overlay": overlays}
-    return []
-
-
-_PERSON = re.compile(r"^(author|committer) (.*) <(.*)> (\d+ [+-]\d{4})$")
-
-
-def _people(repo: Path, sha: str) -> dict[str, str]:
-    """The author and committer of a commit, names, emails and dates, as the
-    variables `git commit-tree` reads them from."""
-    header = _git(repo, "cat-file", "commit", sha).split("\n\n", 1)[0]
-    env: dict[str, str] = {}
-    for line in header.splitlines():
-        found = _PERSON.match(line)
-        if found:
-            role, name, email, date = found.groups()
-            env |= {
-                f"GIT_{role.upper()}_NAME": name,
-                f"GIT_{role.upper()}_EMAIL": email,
-                f"GIT_{role.upper()}_DATE": f"@{date}",
-            }
-    if len(env) != 6:
-        # Else git would use whoever runs build-bench, now, and the sha would change.
-        raise RuntimeError(f"could not read the author and committer of {sha}")
-    return env
 
 
 _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")

@@ -1,6 +1,7 @@
 """`base_changes`: a base commit that build-bench makes from one in the repository."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -200,3 +201,48 @@ def test_resuming_on_a_different_base_is_refused(experiment, fake, cli, old):
     settings.write_text(yaml.safe_dump(written, sort_keys=False))
     assert cli("run", settings, "--resume")[0] == 0
     assert experiment_json(settings)["base_sha"] == first
+
+
+def test_commands_other_than_run_write_nothing_to_the_repository(experiment, cli, old, target_repo):
+    objects = git(target_repo, "count-objects", "-v")
+    settings = experiment(base=old, base_changes={**REMOVE, **OVERLAY})
+    # It loads the settings, then finds nothing to clean.
+    assert "no results folder" in cli("clean", settings)[2]
+    assert git(target_repo, "for-each-ref", "refs/build-bench") == ""
+    assert git(target_repo, "count-objects", "-v") == objects
+
+
+def test_git_variables_and_config_do_not_change_the_base(
+    experiment, fake, cli, old, target_repo, monkeypatch
+):
+    settings = experiment(base=old, base_changes={**REMOVE, **OVERLAY})
+    assert cli("run", settings)[0] == 0
+    plain = experiment_json(settings)["base_sha"]
+
+    # Pathspecs read another way, another encoding and a path written another way.
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    git(target_repo, "config", "i18n.commitEncoding", "ISO-8859-1")
+    overlay = {"overlay": [{"from": "main", "path": "./.claude/skills/"}]}
+    settings = experiment(base=old, base_changes={**REMOVE, **overlay})
+    assert cli("run", settings)[0] == 0
+    assert experiment_json(settings)["base_sha"] == plain
+
+
+def test_an_agent_judge_makes_the_base_again_when_the_repository_lost_it(
+    experiment, fake, cli, old, target_repo
+):
+    judge = {"name": "blind-agent", "type": "claude", "model": "claude-sonnet-5-5"}
+    settings = experiment(base=old, base_changes=OVERLAY, judges=[judge])
+    assert cli("run", settings)[0] == 0
+    assert cli("clean", settings)[0] == 0
+    # As on another machine: no ref, and the made commit pruned.
+    made = experiment_json(settings)["base_sha"]
+    git(target_repo, "update-ref", "-d", f"refs/build-bench/bases/{made}")
+    git(target_repo, "reflog", "expire", "--expire=now", "--all")
+    git(target_repo, "gc", "--quiet", "--prune=now")
+    assert subprocess.run(["git", "-C", str(target_repo), "cat-file", "-e", made]).returncode
+    code, out, _ = cli("judge", settings)
+    assert code == 0, out
+    [call] = fake.calls(judge=True, kind="find")
+    assert ".claude/skills/fresh/SKILL.md" in call["cwd_files"]
+    assert git(target_repo, "cat-file", "-t", made) == "commit\n"

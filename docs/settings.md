@@ -303,20 +303,26 @@ base_changes:
   one that matches none is a settings error.
 - `overlay` makes each `path`, a file or a folder, exactly what it is in the
   commit `from` names: its files there are added or replaced, and files under
-  it that only the base has are taken out. Overlays apply after `remove`, in
-  order.
+  it that only the base has are taken out. A file in the base where `path`
+  needs a folder is replaced by it. The path must be in `from`: to take a path
+  out, use `remove`. Overlays apply after `remove`, in order.
+- Loading the settings only checks `base_changes`; `run` makes the commit.
+  Other commands write nothing to the target repository, except that `judge`
+  makes a base again when the repository no longer has it (below).
 - The base commit build-bench makes has the named commit as its only parent,
   so a Trial's clone holds the base's history and the changed files, and no
   commit past the base: an overlay never lets the agent read the finished
   work. It is made from git's objects in a private index; your checkout and
   its index are not touched.
-- The same settings make the same commit every time: it takes the named
-  commit's author, committer and dates. Name `from` by a commit rather than a
+- The same settings make the same commit every time, on any machine: it takes
+  the named commit's author, committer and dates, and `GIT_*` variables that
+  change how git reads pathspecs are ignored. Name `from` by a commit rather than a
   branch to keep it that way; if the branch moves and the path changed, the
   base changes too.
 - Each base it makes is kept as `refs/build-bench/bases/<sha>` in the target
   repository, so git never prunes one that results still name (`judge`
-  rebuilds a cleaned Trial from it). These are not branches, and a plain `git
+  rebuilds a cleaned Trial from it, and makes it again from `experiment.json`
+  when the repository no longer has it). These are not branches, and a plain `git
   push` does not send them. To delete them once no results need them:
   `git for-each-ref --format='delete %(refname)' refs/build-bench | git update-ref --stdin`.
 - `experiment.json` saves the made commit as `base_sha` and, as `base_changes`,
