@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from .base import MadeBase, commit
+from .base import problems as base_problems
 
 NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 
@@ -113,10 +115,33 @@ class Writer(_Strict):
         return Judge(name="insights", **self.model_dump())
 
 
+class Overlay(_Strict):
+    """Make `path` in the base commit what it is in the commit `from` names."""
+
+    source: str = Field(alias="from")
+    path: str
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _as_text(cls, value: Any) -> Any:
+        return str(value) if isinstance(value, int) else value
+
+
+class BaseChanges(_Strict):
+    """How the base commit differs from the one `base` names."""
+
+    #: Git pathspecs of the files to take out.
+    remove: list[str] = []
+    #: Paths to make as other commits have them, after `remove`.
+    overlay: list[Overlay] = []
+
+
 class Settings(_Strict):
     name: str = Field(pattern=NAME_PATTERN)
     repo: Path
     base: str
+    #: Makes the base commit from the one `base` names: see `base.make`.
+    base_changes: BaseChanges | None = None
     plan: Path | None = None
     results: Path = Path(".bench/results")
     pre_build: list[str] = []
@@ -169,6 +194,8 @@ class Settings(_Strict):
     # Filled in by load(), never read from the file.
     path: Path | None = Field(default=None, exclude=True)
     base_sha: str | None = Field(default=None, exclude=True)
+    #: The base commit `run` made with `base_changes`; `base_sha` is then its sha.
+    made_base: MadeBase | None = Field(default=None, exclude=True)
     plan_rel: str | None = Field(default=None, exclude=True)
 
     @field_validator("claude_version", "copilot_version", "base", mode="before")
@@ -331,15 +358,15 @@ def _check(s: Settings) -> list[str]:
     if not (s.repo / ".git").exists():
         problems.append(f"repo: not a git repository: {s.repo}")
     else:
-        found = subprocess.run(
-            ["git", "-C", str(s.repo), "rev-parse", "--verify", "--quiet", f"{s.base}^{{commit}}"],
-            capture_output=True,
-            text=True,
-        )
-        if found.returncode != 0:
+        s.base_sha = commit(s.repo, s.base)
+        if s.base_sha is None:
             problems.append(f"base: commit {s.base!r} not found in {s.repo}")
-        else:
-            s.base_sha = found.stdout.strip()
+        elif s.base_changes is not None:
+            # Checked here, writing nothing; only `run` makes the commit.
+            try:
+                problems += base_problems(s.repo, s.base_sha, s.base_changes)
+            except RuntimeError as error:
+                problems.append(f"base_changes: {error}")
 
     if s.plan is not None:
         # The plan is copied to the same relative path inside each Trial's clone,

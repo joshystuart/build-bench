@@ -6,7 +6,8 @@ and what is measured afterwards.
 
 ## What a Trial is
 
-- **Workspace:** a local clone of `repo` at `base`, with its remote removed,
+- **Workspace:** a local clone of `repo` at the base commit (`base`, made with
+  any [`base_changes`](settings.md#changing-the-base-commit)), with its remote removed,
   so the agent cannot push anywhere and your checkout is never touched. The
   plan folder is copied in at the same relative path. Workspaces live under
   `$XDG_CACHE_HOME/build-bench/workspaces/` (default `~/.cache`), not in the
@@ -71,7 +72,9 @@ as quiet. When the output is not a terminal (a pipe, CI) only the lines are
 printed; `NO_COLOR` turns colour off.
 
 A failed Trial is recorded with its reason and never retried on its own.
-Running `run --resume` runs it again from nothing.
+Running `run --resume` runs it again from nothing. It stops before building
+anything if the settings now give a different base commit from the one the
+results folder's Trials were built from (a branch `base` names moved, say).
 
 ## Copilot Variants
 

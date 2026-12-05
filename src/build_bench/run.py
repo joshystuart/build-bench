@@ -18,7 +18,9 @@ from pathlib import Path
 
 import yaml
 
+from . import base as base_module
 from .agent import COPILOT_LOGIN, STOPPED, AgentRequest, Agents, Headless
+from .base import git
 from .progress import Live
 from .results import (
     Trial,
@@ -131,8 +133,31 @@ def save_skills(settings: Settings, folder: Path) -> None:
             shutil.copytree(skill, saved / skill.name)
 
 
+def make_base(settings: Settings) -> None:
+    """Make the base commit `base_changes` describes, and use it from here on."""
+    if settings.base_changes is None or settings.made_base is not None:
+        return
+    assert settings.base_sha is not None
+    try:
+        made = base_module.make(settings.repo, settings.base_sha, settings.base_changes)
+    except RuntimeError as error:
+        raise RunError(f"base_changes: could not make the base commit: {error}") from error
+    if made is not None:
+        settings.made_base = made
+        settings.base_sha = made.sha
+
+
 def start_folder(settings: Settings, folder: Path, versions: dict[str, str]) -> None:
-    """Save the Experiment's own files the first time a results folder is used."""
+    """Save the Experiment's own files the first time a results folder is used.
+    Raises RunError when the folder's Trials were built from another base commit."""
+    built_from = (read_json(folder / "experiment.json") or {}).get("base_sha")
+    if built_from and built_from != settings.base_sha:
+        raise RunError(
+            f"the settings now give the base commit {str(settings.base_sha)[:12]}, but "
+            f"this results folder's Trials were built from {built_from[:12]}: `base` or "
+            "`base_changes` changed, or a ref they name moved. Put them back, or run "
+            "without --resume to start a new results folder."
+        )
     save_skills(settings, folder)
     if (folder / "experiment.json").exists():
         experiment = read_json(folder / "experiment.json")
@@ -154,6 +179,7 @@ def start_folder(settings: Settings, folder: Path, versions: dict[str, str]) -> 
             "repo": str(settings.repo),
             "base": settings.base,
             "base_sha": settings.base_sha,
+            **({"base_changes": settings.made_base.saved()} if settings.made_base else {}),
             "plan": settings.plan_rel,
             "workspaces": str(new_workspaces(folder)),
             "auth": settings.auth,
@@ -183,6 +209,7 @@ def run(
     agent = agent or Agents(settings.env)
     versions = preflight(settings, agent)
     say(WARNING)
+    make_base(settings)
     start_folder(settings, folder, versions)
     mark_workspaces(folder)
     inherited = inherited_instructions(workspaces(folder) or folder)
@@ -614,18 +641,6 @@ def branches_ahead(repo: Path) -> list[tuple[str, int]]:
         if ahead:
             found.append((name, ahead))
     return sorted(found, key=lambda b: -b[1])
-
-
-def git(repo: Path, *args: str, env: dict | None = None) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        env={**os.environ, **(env or {})},
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {done.stderr.strip()}")
-    return done.stdout
 
 
 def make_workspace(settings: Settings, folder: Path, repo: Path, base: str | None = None) -> None:
