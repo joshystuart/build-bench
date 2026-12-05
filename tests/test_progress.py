@@ -201,7 +201,9 @@ def test_a_display_that_keeps_failing_says_why(experiment, fake, cli, terminal, 
     assert "display failed (the run goes on): ValueError: an event of a new shape" in out
 
 
-def test_a_stream_the_display_cannot_read_costs_only_its_own_trial(experiment, fake, cli, terminal):
+def test_a_trial_whose_stream_cannot_be_read_says_why_in_its_own_line(
+    experiment, fake, cli, terminal
+):
     terminal()
     # A tool call whose input is not an object: a shape the reader does not expect.
     odd = {
