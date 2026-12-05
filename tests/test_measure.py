@@ -69,6 +69,31 @@ def test_waiting_on_a_background_subagent():
     assert m["wait_seconds"] == pytest.approx(2.51)
 
 
+def test_agents_a_workflow_started_are_counted():
+    # Claude Code saves a Workflow's agents a level deeper, under
+    # subagents/workflows/wf_<run>/, beside a journal.jsonl with no usage.
+    m = measure(FIXTURES / "workflow", default_prices())
+    assert m["tokens"] == {
+        "input": 203,
+        "output": 530,
+        "cache_read": 1000,
+        "cache_write": 500,
+        "total": 2233,
+    }
+    # Main: 3*0.10 + 30*0.50. skeptic-A: 100*2 + 200*10 + 1000*0.10.
+    # skeptic-B: 100*2 + 300*10 + 500*2.50. Per million.
+    assert m["cost_usd"] == pytest.approx(0.0067653, abs=1e-10)
+    assert [(s["name"], s["type"]) for s in m["subagents"]] == [
+        ("skeptic-A", "workflow-subagent"),
+        ("skeptic-B", "workflow-subagent"),
+    ]
+    assert [a["agent"] for a in m["by_agent"]] == ["main", "skeptic-A", "skeptic-B"]
+    # The skeptics ran 1.5-4.0 s and 2.0-5.5 s; the main agent ended its turn
+    # at 3.0 s and was woken at 6.0 s.
+    assert m["most_subagents_at_once"] == 2
+    assert m["wait_intervals"] == [[3.0, 5.5]]
+
+
 def test_a_long_idle_wait_is_left_out_of_active_time():
     m = measure(FIXTURES / "wakeup", default_prices())
     assert m["total_seconds"] == pytest.approx(1090.0)
@@ -171,6 +196,23 @@ def test_a_measurement_from_before_active_time_is_read_again(experiment, fake, c
     assert again["active_seconds"] == pytest.approx(14.182)
     assert again["checks"] == old["checks"]  # nothing else is redone
     assert "[measured again]" not in cli("judge", settings)[1]
+
+
+def test_a_measurement_from_before_workflow_agents_were_counted_is_read_again(
+    experiment, fake, cli
+):
+    settings = experiment()
+    assert cli("run", settings)[0] == 0
+    assert cli("judge", settings)[0] == 0
+    target = results_folder(settings) / "trials/alpha-1/measurements.json"
+    old = json.loads(target.read_text())
+    old["transcript_version"] = 2
+    target.write_text(json.dumps(old))
+
+    code, out, _ = cli("judge", settings)
+    assert code == 0
+    assert "[measured again] alpha-1: its transcript, for measurements added since" in out
+    assert json.loads(target.read_text())["transcript_version"] > 2
 
 
 def test_list_prices_match_anthropics_for_each_model():

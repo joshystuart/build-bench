@@ -4,7 +4,8 @@ A Claude Code transcript is JSON lines. One model message is often written as
 several lines (one per content block) that repeat the same usage, so usage is
 counted once per message id. Subagents write their own files under
 ``subagents/``, each with a ``.meta.json`` naming the Agent tool call that
-started it.
+started it. The agents a Workflow starts are a level deeper, under
+``subagents/workflows/wf_<run>/``, with a ``.meta.json`` naming their label.
 
 A Copilot CLI transcript is its session's ``events.jsonl``: one file for the
 main agent and its subagents, whose events carry an ``agentId``. Each model
@@ -34,7 +35,7 @@ TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
 IDLE_SECONDS = 300.0
 #: Saved with each measurement; a saved one of an older version is measured
 #: from its transcript again.
-VERSION = 2
+VERSION = 3
 
 
 def default_prices() -> dict[str, Price]:
@@ -281,7 +282,7 @@ def measure(transcript: Path, prices: dict[str, Price]) -> dict[str, Any]:
 
     subagents: list[dict[str, Any]] = []
     sub_folder = transcript / "subagents"
-    for path in sorted(sub_folder.glob("*.jsonl")) if sub_folder.is_dir() else []:
+    for path in sorted(sub_folder.rglob("agent-*.jsonl")) if sub_folder.is_dir() else []:
         entries = load_jsonl(path)
         meta = json.loads(m.read_text()) if (m := path.with_suffix(".meta.json")).is_file() else {}
         msgs = messages(entries)

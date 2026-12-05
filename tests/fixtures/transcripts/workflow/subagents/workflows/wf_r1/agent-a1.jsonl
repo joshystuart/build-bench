@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-01-01T10:00:01.500Z", "isSidechain": true, "message": {"role": "user", "content": "Check the build."}}
+{"type": "assistant", "timestamp": "2026-01-01T10:00:04.000Z", "isSidechain": true, "message": {"id": "s1", "model": "claude-sonnet-5-5", "role": "assistant", "content": [{"type": "text", "text": "No defects."}], "usage": {"input_tokens": 100, "output_tokens": 200, "cache_read_input_tokens": 1000}}}
