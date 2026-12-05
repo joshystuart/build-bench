@@ -282,6 +282,8 @@ def measure(transcript: Path, prices: dict[str, Price]) -> dict[str, Any]:
 
     subagents: list[dict[str, Any]] = []
     sub_folder = transcript / "subagents"
+    # Every depth, for the agents a Workflow starts; only agent-*.jsonl, since
+    # a Workflow's journal.jsonl beside them is its events, not a transcript.
     for path in sorted(sub_folder.rglob("agent-*.jsonl")) if sub_folder.is_dir() else []:
         entries = load_jsonl(path)
         meta = json.loads(m.read_text()) if (m := path.with_suffix(".meta.json")).is_file() else {}
