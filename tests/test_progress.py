@@ -199,3 +199,18 @@ def test_a_display_that_keeps_failing_says_why(experiment, fake, cli, terminal, 
     code, out, _ = cli("run", experiment())
     assert code == 0, out
     assert "display failed (the run goes on): ValueError: an event of a new shape" in out
+
+
+def test_a_stream_the_display_cannot_read_costs_only_its_own_trial(experiment, fake, cli, terminal):
+    terminal()
+    # A tool call whose input is not an object: a shape the reader does not expect.
+    odd = {
+        "type": "assistant",
+        "message": {"content": [{"type": "tool_use", "name": "Bash", "input": "ls"}]},
+    }
+    fake.set(sleep=0.5, events=[TESTS, odd])
+    code, out, _ = cli("run", two_alphas(experiment, concurrency=2))
+    assert code == 0, out
+    assert "now: cannot read its stream: AttributeError: 'str' object has no attribute" in out
+    assert "display failed" not in out
+    assert "2/2 done" in last_frame(out)[0]

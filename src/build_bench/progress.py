@@ -142,9 +142,19 @@ def read_copilot_stream(entries: list[dict]) -> Stream:
 
 
 def read_stream(path: Path, prices: dict[str, Price]) -> Stream:
+    """What a stream says so far. One the display cannot make sense of costs its
+    own Trial's progress, which says why instead, and leaves the others alone."""
     entries = load_jsonl(path)
-    if any(entry.get("type") == "session.start" for entry in entries):
-        return read_copilot_stream(entries)
+    try:
+        if any(entry.get("type") == "session.start" for entry in entries):
+            return read_copilot_stream(entries)
+        return read_claude_stream(entries, prices)
+    except Exception as error:  # noqa: BLE001 - an event of a shape nobody has seen yet
+        said = " ".join(f"{type(error).__name__}: {error}".split())
+        return Stream(last=f"cannot read its stream: {said}")
+
+
+def read_claude_stream(entries: list[dict], prices: dict[str, Price]) -> Stream:
     found = Stream()
     made = completed = 0
     for entry in entries:
