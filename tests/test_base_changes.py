@@ -89,6 +89,8 @@ def test_an_overlay_brings_newer_files_but_no_newer_commit(experiment, fake, cli
     reflog = git(workspace, "reflog", "--all", "--format=%H")
     assert newer not in objects and newer not in reflog
     assert finished not in objects
+    # Nor does the made commit's message name where the overlay came from.
+    assert "main" not in git(workspace, "log", "-1", "--format=%B", "HEAD~1")
     assert experiment_json(settings)["base_changes"]["overlay"] == [
         {"from": "main", "commit": newer, "path": ".claude/skills"}
     ]
@@ -162,6 +164,7 @@ def test_base_changes_that_name_nothing_are_rejected(experiment, fake, cli, old,
                 {"from": "no-such-ref", "path": ".claude/skills"},
                 {"from": "main", "path": "missing"},
                 {"from": "main", "path": "../outside"},
+                {"from": "main", "path": "."},
             ],
         },
     )
@@ -171,7 +174,8 @@ def test_base_changes_that_name_nothing_are_rejected(experiment, fake, cli, old,
         "base_changes.remove.1: '.claude/nothing/*' matches no file in the base commit",
         "base_changes.overlay.0.from: commit 'no-such-ref' not found",
         "base_changes.overlay.1.path: 'missing' not found in 'main'",
-        "base_changes.overlay.2.path: must be a path inside the repository",
+        "base_changes.overlay.2.path: must be a file or folder inside the repository",
+        "base_changes.overlay.3.path: must be a file or folder inside the repository",
     ]:
         assert expected in err
     assert "base_changes.remove.0" not in err

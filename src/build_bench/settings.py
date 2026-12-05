@@ -499,8 +499,9 @@ def make_base(s: Settings, changes: BaseChanges) -> list[str]:
             where = f"base_changes.overlay.{i}"
             path = PurePosixPath(overlay.path)
             source = _commit(s.repo, overlay.source)
-            if path.is_absolute() or ".." in path.parts:
-                problems.append(f"{where}.path: must be a path inside the repository")
+            # Not the whole tree: that would make the base the commit `from` names.
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                problems.append(f"{where}.path: must be a file or folder inside the repository")
             elif source is None:
                 problems.append(f"{where}.from: commit {overlay.source!r} not found in {s.repo}")
             elif not (files := git("ls-tree", "-r", "-z", "--full-tree", source, "--", str(path))):
@@ -518,7 +519,8 @@ def make_base(s: Settings, changes: BaseChanges) -> list[str]:
     message = "\n".join(
         [f"build-bench: the base commit, made from {named}", ""]
         + [f"remove {spec}" for spec in changes.remove]
-        + [f"overlay {o.path} from {o.source}" for o in changes.overlay]
+        # Not where each came from: a branch's name can tell the agent about the work.
+        + [f"overlay {o.path}" for o in changes.overlay]
     )
     made = _git(
         s.repo,
@@ -531,8 +533,7 @@ def make_base(s: Settings, changes: BaseChanges) -> list[str]:
         message,
         env=_people(s.repo, named),
     ).strip()
-    if _commit(s.repo, BASE_REFS + made) != made:
-        _git(s.repo, "update-ref", BASE_REFS + made, made)
+    _git(s.repo, "update-ref", BASE_REFS + made, made)
     s.base_sha = made
     s.changed_base = {"commit": named, "remove": list(changes.remove), "overlay": overlays}
     return []
@@ -555,6 +556,9 @@ def _people(repo: Path, sha: str) -> dict[str, str]:
                 f"GIT_{role.upper()}_EMAIL": email,
                 f"GIT_{role.upper()}_DATE": f"@{date}",
             }
+    if len(env) != 6:
+        # Else git would use whoever runs build-bench, now, and the sha would change.
+        raise RuntimeError(f"could not read the author and committer of {sha}")
     return env
 
 
