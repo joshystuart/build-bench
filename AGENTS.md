@@ -17,7 +17,8 @@ It must pass before a change is done. CI runs the same command.
 ## Layout
 
 - `src/build_bench/cli.py` — the `build-bench` command and its exit codes.
-- `settings.py` — loading and checking the settings file; presets.
+- `settings.py` — loading and checking the settings file; presets; making
+  the base commit `base_changes` describes.
 - `agent.py` — starting headless Claude Code or the Copilot CLI (the one
   place that knows how; see `docs/headless-trials.md`).
 - `run.py` — `run`: workspaces, `pre_build`, `post_build`, the checks on the base commit,

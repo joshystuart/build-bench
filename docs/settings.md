@@ -10,6 +10,9 @@ repository (it is copied to the same place in every Trial).
 name: opus-vs-sonnet            # letters, digits, . _ -
 repo: ../my-project             # the target repository
 base: 6ec95b3                   # any commit-ish in that repository
+base_changes:                   # optional; build from that commit with these changes (see below)
+  remove: [".claude/skills/*/*"]                         # git pathspecs to take out
+  overlay: [{ from: 9d2e41c, path: .claude/skills }]   # paths to take from another commit
 plan: .scratch/my-plan          # optional; may be ignored by git
 results: .bench/results         # optional; this is the default
 pre_build: [npm ci]             # optional; run in each Trial before the agent
@@ -277,6 +280,51 @@ post_judge: [docker compose down -v --remove-orphans]
   no result.
 - A `judge` killed outright (not stopped with Ctrl+C) skips it; clean up by
   hand.
+
+## Changing the base commit
+
+Some Experiments need a base that is not in the history: an old commit with
+its skills taken out, so each Variant gets only its own `skills`, or with a
+newer commit's skills. `base_changes` describes how the base differs from the
+commit `base` names, and build-bench makes that commit itself:
+
+```yaml
+base: ced0d1966
+base_changes:
+  # Take out every skill folder, keeping the files beside them.
+  remove: [".claude/skills/*/*"]
+  # Or: make .claude/skills what it is in a newer commit.
+  overlay:
+    - { from: 9d2e41c, path: .claude/skills }
+```
+
+- `remove` is a list of git pathspecs, read as `git ls-files` reads them (`*`
+  also matches `/`). Each takes the files it matches out of the named commit;
+  one that matches none is a settings error.
+- `overlay` makes each `path`, a file or a folder, exactly what it is in the
+  commit `from` names: its files there are added or replaced, and files under
+  it that only the base has are taken out. Overlays apply after `remove`, in
+  order.
+- The base commit build-bench makes has the named commit as its only parent,
+  so a Trial's clone holds the base's history and the changed files, and no
+  commit past the base: an overlay never lets the agent read the finished
+  work. It is made from git's objects in a private index; your checkout and
+  its index are not touched.
+- The same settings make the same commit every time: it takes the named
+  commit's author, committer and dates. Name `from` by a commit rather than a
+  branch to keep it that way; if the branch moves and the path changed, the
+  base changes too.
+- Each base it makes is kept as `refs/build-bench/bases/<sha>` in the target
+  repository, so git never prunes one that results still name (`judge`
+  rebuilds a cleaned Trial from it). These are not branches, and a plain `git
+  push` does not send them. To delete them once no results need them:
+  `git for-each-ref --format='delete %(refname)' refs/build-bench | git update-ref --stdin`.
+- `experiment.json` saves the made commit as `base_sha` and, as `base_changes`,
+  the commit `base` names (`commit`), what was removed, and each overlay with
+  the commit it came from.
+- `run --resume` stops before building anything when the settings now give a
+  different base commit from the one the results folder's Trials were built
+  from, so one folder never mixes two bases.
 
 ## Checks on the base commit
 

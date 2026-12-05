@@ -132,7 +132,16 @@ def save_skills(settings: Settings, folder: Path) -> None:
 
 
 def start_folder(settings: Settings, folder: Path, versions: dict[str, str]) -> None:
-    """Save the Experiment's own files the first time a results folder is used."""
+    """Save the Experiment's own files the first time a results folder is used.
+    Raises RunError when the folder's Trials were built from another base commit."""
+    built_from = (read_json(folder / "experiment.json") or {}).get("base_sha")
+    if built_from and built_from != settings.base_sha:
+        raise RunError(
+            f"the settings now give the base commit {str(settings.base_sha)[:12]}, but "
+            f"this results folder's Trials were built from {built_from[:12]}: `base` or "
+            "`base_changes` changed, or a ref they name moved. Put them back, or run "
+            "without --resume to start a new results folder."
+        )
     save_skills(settings, folder)
     if (folder / "experiment.json").exists():
         experiment = read_json(folder / "experiment.json")
@@ -154,6 +163,7 @@ def start_folder(settings: Settings, folder: Path, versions: dict[str, str]) -> 
             "repo": str(settings.repo),
             "base": settings.base,
             "base_sha": settings.base_sha,
+            **({"base_changes": settings.changed_base} if settings.changed_base else {}),
             "plan": settings.plan_rel,
             "workspaces": str(new_workspaces(folder)),
             "auth": settings.auth,
