@@ -44,6 +44,8 @@ from .transcript import default_prices, load_jsonl, messages, tokens_and_cost
 STALL_SECONDS = 180
 #: Seconds between frames.
 INTERVAL = 1.0
+#: Frames in a row that may fail before the display says why instead of drawing nothing.
+FAILED_FRAMES = 3
 BAR = 30
 LIMIT_BAR = 10
 
@@ -99,6 +101,21 @@ def describe(block: dict) -> str:
     return " ".join(f"{name} {what}".split())[:60]
 
 
+#: The first file a patch changes, as GPT models' apply_patch writes it.
+PATCHED_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.MULTILINE)
+
+
+def copilot_target(given: object) -> str:
+    """What a Copilot tool call works on. Its arguments are usually an object, but
+    GPT models' apply_patch sends the patch as one string."""
+    if isinstance(given, str):
+        patched = PATCHED_FILE.search(given)
+        return patched.group(1).strip() if patched else ""
+    if isinstance(given, dict):
+        return str(given.get("description") or given.get("command") or given.get("path") or "")
+    return ""
+
+
 def read_copilot_stream(entries: list[dict]) -> Stream:
     """The Copilot CLI's stream: tool calls, running subagents and the end. It has
     no todo list, and what the run costs is only known once it ends."""
@@ -106,8 +123,7 @@ def read_copilot_stream(entries: list[dict]) -> Stream:
     for entry in entries:
         kind, data = entry.get("type"), entry.get("data") or {}
         if kind == "tool.execution_start":
-            name, given = str(data.get("toolName", "?")), data.get("arguments") or {}
-            what = given.get("description") or given.get("command") or given.get("path") or ""
+            name, what = str(data.get("toolName", "?")), copilot_target(data.get("arguments"))
             said = " ".join(f"{name} {Path(str(what)).name if name != 'bash' else what}".split())
             if entry.get("agentId"):
                 found.last = "subagent: " + said[:60]
@@ -126,9 +142,19 @@ def read_copilot_stream(entries: list[dict]) -> Stream:
 
 
 def read_stream(path: Path, prices: dict[str, Price]) -> Stream:
+    """What a stream says so far. One the display cannot make sense of costs its
+    own Trial's progress, which says why instead, and leaves the others alone."""
     entries = load_jsonl(path)
-    if any(entry.get("type") == "session.start" for entry in entries):
-        return read_copilot_stream(entries)
+    try:
+        if any(entry.get("type") == "session.start" for entry in entries):
+            return read_copilot_stream(entries)
+        return read_claude_stream(entries, prices)
+    except Exception as error:  # noqa: BLE001 - an event of a shape nobody has seen yet
+        said = " ".join(f"{type(error).__name__}: {error}".split())
+        return Stream(last=f"cannot read its stream: {said}")
+
+
+def read_claude_stream(entries: list[dict], prices: dict[str, Price]) -> Stream:
     found = Stream()
     made = completed = 0
     for entry in entries:
@@ -411,6 +437,7 @@ class Screen:
         self.out = out or sys.stdout
         self.color = not os.environ.get("NO_COLOR")
         self._drawn = 0
+        self._failed = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -450,10 +477,16 @@ class Screen:
         width, height = shutil.get_terminal_size()
         try:
             lines = self.frame(time.time(), max(height - 1, 3))
-        except Exception:  # noqa: BLE001 - the display must never stop the work
+            self._failed = 0
+        except Exception as error:  # noqa: BLE001 - the display must never stop the work
             # Most often a file went away between two reads (a failed Trial
-            # starting again); the next frame will find it.
-            return
+            # starting again); the next frame will find it. If it keeps failing,
+            # say why rather than look frozen.
+            self._failed += 1
+            if self._failed < FAILED_FRAMES:
+                return
+            said = " ".join(f"{type(error).__name__}: {error}".split())
+            lines = [(f"display failed (the run goes on): {said}", "red")]
         for text, style in lines:
             text = text[: max(width - 1, 1)]
             if style and self.color:
